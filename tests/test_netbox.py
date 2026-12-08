@@ -28,7 +28,7 @@ import responses
 from responses.registries import OrderedRegistry
 
 from nbtools.config import Config
-from nbtools.exceptions import ApiError
+from nbtools.exceptions import ApiError, ApiRefused
 from nbtools.netbox import (
     DEFAULT_RETRIES, DEFAULT_TIMEOUT, DIST_NAME, RETRY_METHODS,
     RETRY_STATUSES, _mount_retries, _retrying_adapter, _set_user_agent,
@@ -271,6 +271,35 @@ def test_a_failure_to_answer_reads_like_any_other(caplog):
 
     assert str(caught.value) == (
         f'GET {IP_URL}?interface_id=5206&limit=0: 408 Request Timeout')
+
+
+@responses.activate
+def test_a_refusal_says_what_netbox_refused():
+    "The fields and the reasons are in the 400 body, and nowhere else"
+    refused = [{'custom_fields': ['Missing required custom field.']}]
+    responses.patch(f'{BASE_URL}/api/dcim/devices/', json=refused, status=400)
+
+    with pytest.raises(ApiRefused) as caught:
+        with translated_errors():
+            an_api().dcim.devices.update([{'id': 1245, 'name': 'x'}])
+
+    assert str(caught.value) == (
+        f'PATCH {BASE_URL}/api/dcim/devices/: 400 Bad Request: '
+        '[{"custom_fields": ["Missing required custom field."]}]')
+
+
+@responses.activate
+def test_a_refusal_without_json_reads_like_any_other_failure():
+    "A proxy can answer 400 too, with a page of HTML"
+    responses.get(IP_URL, body='<html>Bad Request</html>', status=400)
+
+    with pytest.raises(ApiError) as caught:
+        with translated_errors():
+            a_read(an_api())
+
+    assert type(caught.value) is ApiError
+    assert str(caught.value) == (
+        f'GET {IP_URL}?interface_id=5206&limit=0: 400 Bad Request')
 
 
 @responses.activate

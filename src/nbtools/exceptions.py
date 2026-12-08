@@ -1,3 +1,6 @@
+import json
+
+
 class NbtoolsError(Exception):
     pass
 
@@ -44,15 +47,41 @@ class ApiError(StateError):
         Says which request failed and how, and leaves out the response
         body that pynetbox pastes into its own message: a 408 from the
         proxy carries an HTML error page, not something to print.
+
+        A 400 is the exception. NetBox answers one with the fields it
+        refused and why, as JSON, and that is the only place the reason
+        is to be found; see ApiRefused.
         """
         response = getattr(error, 'req', None)
         if response is None:
             return cls(str(error))
 
         method = getattr(response.request, 'method', '?')
-        return cls(
+        what = (
             f'{method} {response.url}: '
             f'{response.status_code} {response.reason}')
+
+        if response.status_code == 400:
+            try:
+                reason = response.json()
+            except ValueError:
+                pass
+            else:
+                return ApiRefused(f'{what}: {json.dumps(reason)}')
+
+        return cls(what)
+
+
+class ApiRefused(ApiError):
+    """
+    NetBox answered, and refused the request as invalid
+
+    The message ends in NetBox's own reasons, e.g.
+    {"custom_fields": ["This field is required."]}, or a list of
+    those for a bulk request, one per record.
+    """
+    description = 'NetBox refused the request'
+    hint = 'Not transient: retrying will not help, the reason above will.'
 
 
 class InvalidInput(StateError):
