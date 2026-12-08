@@ -79,28 +79,40 @@ class ZapInterfaceCommand(SyncCommand):
         tgt = get_interface_tree(
             self.nbapi, target, raise_as=UnrecognisedItemOnTarget)
 
-        nd_dev = named_id(tgt.dev.name, tgt.dev.id, parent=None)
-        work_to_do = []
+        return plan_zap(self.nbapi, tgt)
 
-        # The subinterfaces go first, their addresses before them.
-        for child in tgt.if_children:
-            nd_child = named_id(child.name, child.id, parent=nd_dev)
-            self._delete_ips(work_to_do, child, nd_child)
-            work_to_do.append(DeleteInterface(nd_child))
 
-        parent = tgt.if_parent
-        nd_parent = named_id(parent.name, parent.id, parent=nd_dev)
-        self._delete_ips(work_to_do, parent, nd_parent)
+def plan_zap(nbapi, tgt):
+    """
+    The work that zaps an interface tree, as zap-interface lists it
 
-        update_values = {
-            key: value for key, value in ZAPPED_VALUES.items()
-            if current_value(parent, key) != value}
-        if update_values:
-            work_to_do.append(ModifyInterface(nd_parent, update_values))
+    Apart from the command so that zap-device can zap the switch port
+    at the other end of a cable, having looked at the tree first.
+    """
+    nd_dev = named_id(tgt.dev.name, tgt.dev.id, parent=None)
+    work_to_do = []
 
-        return work_to_do
+    # The subinterfaces go first, their addresses before them.
+    for child in tgt.if_children:
+        nd_child = named_id(child.name, child.id, parent=nd_dev)
+        delete_ips(nbapi, work_to_do, child, nd_child)
+        work_to_do.append(DeleteInterface(nd_child))
 
-    def _delete_ips(self, work_to_do, iface, nd_iface):
-        for ipaddr in get_ip_addresses(self.nbapi, iface):
-            work_to_do.append(DeleteIPAddress(
-                named_id(ipaddr.address, ipaddr.id, parent=nd_iface)))
+    parent = tgt.if_parent
+    nd_parent = named_id(parent.name, parent.id, parent=nd_dev)
+    delete_ips(nbapi, work_to_do, parent, nd_parent)
+
+    update_values = {
+        key: value for key, value in ZAPPED_VALUES.items()
+        if current_value(parent, key) != value}
+    if update_values:
+        work_to_do.append(ModifyInterface(nd_parent, update_values))
+
+    return work_to_do
+
+
+def delete_ips(nbapi, work_to_do, iface, nd_iface):
+    "Append a DeleteIPAddress for every address on this interface"
+    for ipaddr in get_ip_addresses(nbapi, iface):
+        work_to_do.append(DeleteIPAddress(
+            named_id(ipaddr.address, ipaddr.id, parent=nd_iface)))
