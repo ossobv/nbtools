@@ -3,9 +3,11 @@ import sys
 
 import pytest
 
+from pynetbox import api as pynetbox_api
+
 from nbtools.command import ProcessMode, STDIN_ARG
 from nbtools.exceptions import UnrecognisedItemOnTarget
-from nbtools.synccmd.zap_if import ZapInterfaceCommand
+from nbtools.synccmd.zap_if import ZapInterfaceCommand, current_value
 from nbtools.types import DevIface
 
 from ..nbstub import FakeNetbox
@@ -160,3 +162,24 @@ def test_zap_iface_0():
 
     for work in work_to_do:
         work.do(cmd.nbapi)
+
+
+def test_current_value_fetches_nothing(monkeypatch):
+    nbapi = pynetbox_api('http://netbox.invalid', token='t')
+    endpoint = nbapi.dcim.interfaces
+    iface = endpoint.return_obj({
+        'id': 1, 'url': 'http://netbox.invalid/api/dcim/interfaces/1/',
+        'mode': {'value': 'access', 'label': 'Access'},
+        'untagged_vlan': {
+            'id': 213, 'vid': 10, 'name': 'ten',
+            'url': 'http://netbox.invalid/api/ipam/vlans/213/'},
+        'tagged_vlans': [], 'vrf': None}, nbapi, endpoint)
+
+    def no_fetch(self):
+        raise AssertionError(f'fetched {self.url}')
+    monkeypatch.setattr(type(iface.untagged_vlan), 'full_details', no_fetch)
+
+    assert current_value(iface, 'mode') == 'access'
+    assert current_value(iface, 'untagged_vlan') == 213
+    assert current_value(iface, 'tagged_vlans') == []
+    assert current_value(iface, 'vrf') is None

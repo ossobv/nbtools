@@ -26,14 +26,19 @@ def current_value(iface, key):
 
     A choice field is its value, a nested record its id, and a list of
     nested records their ids.
+
+    The id is asked for first. A nested record lacks a value, and
+    pynetbox answers a missing attribute by fetching the whole record:
+    one GET per VLAN, platform or tenant compared. A choice has no URL
+    to fetch, so asking it for an id costs nothing.
     """
     value = getattr(iface, key, None)
     if isinstance(value, (list, tuple)):
         return [getattr(item, 'id', item) for item in value]
-    if hasattr(value, 'value'):
-        return value.value
     if hasattr(value, 'id'):
         return value.id
+    if hasattr(value, 'value'):
+        return value.value
 
     return value
 
