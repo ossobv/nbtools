@@ -42,6 +42,7 @@ set-interface-ip-by-mac  Set IP on the interface holding a MAC address.
 set-interface-type       Set the type of interfaces, e.g. to bridge.
 unset-interface-mac      Remove MAC addresses from an interface.
 zap-interface            Zap (clean/wipe) properties from an interface.
+zap-device               Zap (clean/wipe) a machine and its switch ports.
 swap-cables              Swap two connected cables.
 =======================  =========================================================
 

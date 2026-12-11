@@ -5,6 +5,7 @@ from .set_if_ip import SetInterfaceIpByMacCommand, SetInterfaceIpCommand
 from .set_if_type import SetInterfaceTypeCommand
 from .swap_cables import SwapCableCommand
 from .unset_if_mac import UnsetInterfaceMacCommand
+from .zap_dev import ZapDeviceCommand
 from .zap_if import ZapInterfaceCommand
 
 
@@ -20,6 +21,8 @@ COMMANDS = (
     SetInterfaceTypeCommand,
     UnsetInterfaceMacCommand,
     ZapInterfaceCommand,
+    # Device commands
+    ZapDeviceCommand,
     # Other commands
     SwapCableCommand,
 )

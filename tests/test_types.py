@@ -1,6 +1,6 @@
 import pytest
 
-from nbtools.types import DevIface, Hostname
+from nbtools.types import DeviceName, DevIface, Hostname
 
 
 def test_dev_iface_splits_device_from_interface():
@@ -53,3 +53,16 @@ def test_hostname_refuses_a_name_with_whitespace():
     "A shell quoting mistake, not a host"
     with pytest.raises(ValueError):
         Hostname('vm1.example.com vm2.example.com')
+
+
+def test_device_name_takes_spaces_and_colons():
+    "A device zap-device has freed, and one freed by hand before that"
+    assert DeviceName('FREE: node1') == 'FREE: node1'
+    assert DeviceName('FREE (was-planned: node3)') == (
+        'FREE (was-planned: node3)')
+
+
+@pytest.mark.parametrize('name', ['', '  '])
+def test_device_name_refuses_the_empty_name(name):
+    with pytest.raises(ValueError):
+        DeviceName(name)

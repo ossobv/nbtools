@@ -134,3 +134,10 @@ class TargetIsSubinterface(StateError):
     hint = (
         'The subinterface suffix is copied from the source interface, '
         'so naming a subinterface would nest a second suffix under it.')
+
+
+class PeerIsNotAPort(StateError):
+    description = 'A cable does not end on a switch port'
+    hint = (
+        'Nothing was changed. Fix the cable or the interface at its '
+        'far end, then run this again.')

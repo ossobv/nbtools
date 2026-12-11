@@ -88,6 +88,10 @@ FIRST_ID = {
     'object_types': 1400,
     'sites': 1500,
     'manufacturers': 1600,
+    'device_roles': 1700,
+    'platforms': 1800,
+    'services': 1900,
+    'custom_fields': 2000,
 }
 
 # The object types a FakeNetbox knows about: one per kind of record it
@@ -191,10 +195,15 @@ def _device_id(record):
 
     An interface names its device. An IP or a MAC address is on one
     through its interface, which is how NetBox's device_id filter
-    reads it for those.
+    reads it for those. A service, from NetBox 4.3 on, has a parent
+    object, which may be a device.
     """
     if hasattr(record, 'device'):
         return _rel_id(record, 'device')
+    if hasattr(record, 'parent_object_type'):
+        return (
+            record.parent_object_id
+            if record.parent_object_type == 'dcim.device' else None)
     if getattr(record, 'assigned_object_type', None) != 'dcim.interface':
         return None
     return _rel_id(record.assigned_object, 'device')
@@ -230,12 +239,24 @@ FILTERS = {
     'assigned_object_type': (
         lambda rec, val: rec.assigned_object_type == _object_type_name(val)),
     'mgmt_only': (lambda rec, val: bool(rec.mgmt_only) == bool(val)),
+    'object_type': (
+        lambda rec, val: _object_type_name(val) in rec.object_types),
+    'required': (lambda rec, val: bool(rec.required) == bool(val)),
     'name': (lambda rec, val: rec.name == val),
     'app_label': (lambda rec, val: rec.app_label == val),
     'model': (lambda rec, val: rec.model == val),
     'name__ie': (lambda rec, val: rec.name.lower() == val.lower()),
     'name__isw': (lambda rec, val: rec.name.lower().startswith(val.lower())),
     'address': (lambda rec, val: str(rec.address) == str(val)),
+    'prefix': (
+        lambda rec, val: (
+            ip_network(str(rec.prefix), strict=False)
+            == ip_network(val, strict=False))),
+    'parent': (
+        lambda rec, val: (
+            ip_interface(str(rec.address)).ip
+            in ip_network(val, strict=False))),
+    'slug': (lambda rec, val: rec.slug == val),
     'device_id': (lambda rec, val: _device_id(rec) == val),
     'unterminated': (
         lambda rec, val: (
@@ -393,21 +414,26 @@ class FakeNetbox:
             NS(id=self._take_id('object_types'), app_label=app_label,
                model=model)
             for app_label, model in OBJECT_TYPES)
+        custom_fields = FakeEndpoint()
         if version >= (4, 6):
             self.core = NS(object_types=object_types)
             self.extras = NS(
-                object_types=GoneEndpoint('extras/object-types'))
+                object_types=GoneEndpoint('extras/object-types'),
+                custom_fields=custom_fields)
         else:
             self.core = NS(object_types=GoneEndpoint('core/object-types'))
-            self.extras = NS(object_types=object_types)
+            self.extras = NS(
+                object_types=object_types, custom_fields=custom_fields)
 
         self.ipam = NS(
             prefixes=FakeEndpoint(),
+            services=FakeEndpoint(),
             vrfs=FakeEndpoint(),
             ip_addresses=FakeEndpoint(on_update=self._update_ip))
         self.dcim = NS(
             cables=FakeEndpoint(),
-            devices=FakeEndpoint(),
+            devices=FakeEndpoint(on_update=self._update_device),
+            device_roles=FakeEndpoint(),
             interfaces=FakeEndpoint(
                 on_create=self._create_interface,
                 on_update=self._update_interface),
@@ -448,7 +474,7 @@ class FakeNetbox:
 
     def add_device(
             self, name, cluster=None, oob_ip=None, device_bays=0,
-            site=None, manufacturer=None):
+            site=None, manufacturer=None, role=None, **fields):
         """
         A dcim.device, with the two counts its serializer carries
 
@@ -459,11 +485,27 @@ class FakeNetbox:
         added. device_bays is the count only -- a chassis is a
         chassis here whether or not the bays themselves exist,
         because nothing in the tree reads dcim.device_bays.
+
+        The role is the one by that name, filed on first use; NetBox
+        requires a device to have one. The other fields a device has
+        and zap-device empties come in through fields: tags as names,
+        status as its value, the rest as is.
         """
+        values = dict(
+            description='', comments='', platform=None, tenant=None,
+            local_context_data=None, custom_fields={}, tags=(),
+            status='active')
+        values.update(fields)
+        values['tags'] = [a_tag(tag) for tag in values['tags']]
+        values['status'] = NS(
+            value=values['status'], label=values['status'].title())
+
         device = Named(
             id=self._take_id('devices'), name=name, cluster=cluster,
             site=site, device_type=NS(manufacturer=manufacturer),
-            oob_ip=oob_ip, interface_count=0, device_bay_count=device_bays)
+            role=self.add_role(role or 'server'),
+            oob_ip=oob_ip, interface_count=0, device_bay_count=device_bays,
+            **values)
         self.dcim.devices.records.append(device)
         return device
 
@@ -481,6 +523,19 @@ class FakeNetbox:
         """
         device.oob_ip = ipaddr
         return ipaddr
+
+    def add_role(self, name):
+        "The dcim.device_role of that name, filed if it is new"
+        role = self.dcim.device_roles.get(slug=name)
+        if role is None:
+            role = Named(
+                id=self._take_id('device_roles'), name=name, slug=name)
+            self.dcim.device_roles.records.append(role)
+        return role
+
+    def add_platform(self, name):
+        "A dcim.platform; only ever nested in a device here"
+        return Named(id=self._take_id('platforms'), name=name, slug=name)
 
     def add_cluster(self, name):
         cluster = Named(id=self._take_id('clusters'), name=name)
@@ -544,7 +599,9 @@ class FakeNetbox:
             tags=[a_tag(tag) for tag in tags],
             tagged_vlans=list(tagged_vlans), untagged_vlan=untagged_vlan,
             type=NS(value=type_, label=type_), cable=None,
-            link_peers=[], link_peers_type=None, mgmt_only=mgmt_only)
+            link_peers=[], link_peers_type=None,
+            connected_endpoints=None, connected_endpoints_type=None,
+            mgmt_only=mgmt_only)
         return iface
 
     def add_cable(self, a_end=None, b_end=None, status='connected'):
@@ -555,7 +612,8 @@ class FakeNetbox:
         looks like. NetBox keeps the far end of a cable on the
         interface as link_peers, so this sets both sides of that too:
         the tag check reads them rather than walking back through the
-        cable.
+        cable. With no patch panels here, the far end is the connected
+        endpoint as well.
         """
         cable = Named(
             id=self._take_id('cables'), name='', label='',
@@ -571,6 +629,8 @@ class FakeNetbox:
             if far is not None:
                 near.link_peers = [far]
                 near.link_peers_type = self._object_type(far)
+                near.connected_endpoints = [far]
+                near.connected_endpoints_type = self._object_type(far)
 
         return cable
 
@@ -612,6 +672,26 @@ class FakeNetbox:
         self.ipam.ip_addresses.records.append(ipaddr)
         return ipaddr
 
+    def add_custom_field(
+            self, name, object_types=('dcim.device',), required=False):
+        "The definition of a custom field; the records hold the values"
+        field = Named(
+            id=self._take_id('custom_fields'), name=name,
+            object_types=list(object_types), required=required)
+        self.extras.custom_fields.records.append(field)
+        return field
+
+    def add_service(self, device, name, ports, protocol='tcp', ipaddrs=()):
+        "An ipam.service on a device, shaped the way NetBox 4.3+ has it"
+        service = Named(
+            id=self._take_id('services'), name=name,
+            parent_object_type='dcim.device', parent_object_id=device.id,
+            parent=device, protocol=NS(value=protocol, label=protocol.upper()),
+            ports=list(ports), ipaddresses=list(ipaddrs),
+            description='', tags=[])
+        self.ipam.services.records.append(service)
+        return service
+
     @staticmethod
     def _object_type(iface):
         if iface is None:
@@ -648,6 +728,24 @@ class FakeNetbox:
                 assert value == [], 'tags/vlans by id: clear only'
             else:
                 assert key in ('description', 'label'), key
+            setattr(record, key, value)
+
+    def _update_device(self, record, values):
+        "The PATCH body back onto the record, the custom fields merged"
+        for key, value in values.items():
+            if key == 'status':
+                value = NS(value=value, label=value.title())
+            elif key == 'role':
+                value = self.dcim.device_roles.get(value)
+            elif key == 'custom_fields':
+                value = {**record.custom_fields, **value}
+            elif key == 'tags':
+                assert value == [], 'tags by id: clear only'
+            elif key in ('platform', 'tenant'):
+                assert value is None, f'{key} is not filed; clear only'
+            else:
+                assert key in (
+                    'name', 'description', 'local_context_data'), key
             setattr(record, key, value)
 
     def _update_ip(self, record, values):

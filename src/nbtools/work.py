@@ -242,3 +242,42 @@ class ModifyIPAddress(FutureModify):
         updates[0]['id'] = self.name_id.id
         log.debug('nbapi.ipam.ip_addresses.update %r', updates)
         nbapi.ipam.ip_addresses.update(updates)
+
+
+class ModifyDevice(FutureModify):
+    def __str__(self):
+        kvs = ' '.join(f'{k}={v}' for k, v in self.values.items())
+        return f'set dev {self.name_id} {kvs}'
+
+    def _do(self, nbapi):
+        updates = [self.values.copy()]
+        updates[0]['id'] = self.name_id.id
+        log.debug('nbapi.dcim.devices.update %r', updates)
+        nbapi.dcim.devices.update(updates)
+
+
+class DeleteService(FutureDelete):
+    "name_id.parent names the device; ports says what it listens on"
+    def __init__(self, name_id: named_id, ports: str):
+        super().__init__(name_id)
+        self.ports = ports
+
+    def __str__(self):
+        return f'{self.name_id.parent} del service {self.name_id} {self.ports}'
+
+    def _do(self, nbapi):
+        deletes = [self.name_id.id]
+        log.debug('nbapi.ipam.services.delete %r', deletes)
+        nbapi.ipam.services.delete(deletes)
+
+
+class DeletePrefix(FutureDelete):
+    "name_id.parent names the VRF, or is None for the global table"
+    def __str__(self):
+        vrf = (f' vrf {self.name_id.parent}' if self.name_id.parent else '')
+        return f'del prefix {self.name_id}{vrf}'
+
+    def _do(self, nbapi):
+        deletes = [self.name_id.id]
+        log.debug('nbapi.ipam.prefixes.delete %r', deletes)
+        nbapi.ipam.prefixes.delete(deletes)

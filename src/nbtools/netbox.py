@@ -262,15 +262,18 @@ def check_child_interface_names(ifaces, ifacename) -> None:
 
 def get_interface_tree(
         nbapi, devif: DevIface, with_subinterfaces=True,
-        raise_as=NotFound) -> InterfaceTree:
+        raise_as=NotFound, device=None) -> InterfaceTree:
     """
     Look up a DevIface and its subinterfaces as an InterfaceTree.
 
     Pass raise_as to label which side of the operation went missing,
-    e.g. raise_as=UnrecognisedItemOnSource.
+    e.g. raise_as=UnrecognisedItemOnSource. Pass device when the
+    caller has the record already, nested in another one will do, to
+    save looking it up by name: the tree uses only its id and name.
     """
     try:
-        device = get_device(nbapi, devif.device)
+        if device is None:
+            device = get_device(nbapi, devif.device)
         ifaces = get_interfaces_by_name(
             nbapi, device, devif.interface,
             with_subinterfaces=with_subinterfaces)

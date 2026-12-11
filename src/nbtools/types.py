@@ -2,7 +2,8 @@ from collections import namedtuple
 from ipaddress import IPv4Interface
 
 
-__all__ = ('DevIface', 'Hostname', 'IPv4AddrWithMask', 'MacAddr')
+__all__ = (
+    'DeviceName', 'DevIface', 'Hostname', 'IPv4AddrWithMask', 'MacAddr')
 
 
 IPv4AddrWithMask = IPv4Interface
@@ -83,3 +84,18 @@ class MacAddr:
 
     def __str__(self):
         return self._value
+
+
+class DeviceName(str):
+    """
+    A NetBox device name as typed, e.g. 'FREE: node3.example.com'
+
+    Free-form, the way NetBox has it: spaces and colons included, so a
+    device zap-device renamed can be named again. Only the empty name
+    is refused, which no device has.
+    """
+    def __new__(cls, name):
+        if not name.strip():
+            raise ValueError(f'{name!r} does not look like a device name')
+
+        return super().__new__(cls, name)
